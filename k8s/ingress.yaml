@@ -1,0 +1,36 @@
+# Ingress: cửa vào HTTP từ bên ngoài cluster.
+#
+# Ingress chỉ là "bảng luật định tuyến". Thứ thật sự nhận request là Ingress CONTROLLER —
+# ở RKE2 này là Traefik (DaemonSet rke2-traefik: 1 pod trên mỗi node, nghe port 80/443 của node).
+# Traefik đọc các Ingress trong cluster rồi tự cấu hình theo.
+#
+#   Trình duyệt -> http://tutor.local (= IP một node, qua /etc/hosts) -> Traefik :80
+#       /api/...  -> Service backend:8000   (gồm cả WebSocket /api/v1/ws — Traefik hỗ trợ sẵn)
+#       /...      -> Service frontend:80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tutor
+  namespace: tutor
+spec:
+  ingressClassName: traefik    # controller nào xử lý Ingress này (kubectl get ingressclass)
+  rules:
+    - host: tutor.local        # chỉ áp dụng cho request có header Host: tutor.local
+      http:
+        paths:
+          # Luật cụ thể hơn được ưu tiên: /api khớp trước "/"
+          - path: /api
+            pathType: Prefix   # khớp /api, /api/v1/auth/login, ... (theo từng đoạn giữa dấu /)
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix   # mọi đường dẫn còn lại -> trang React
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80

@@ -1,0 +1,84 @@
+# Redis cho backend (cache). Gồm 2 tài nguyên, ngăn cách bằng dấu ---
+#   1. Service      : tên DNS cố định "redis" để backend gọi (REDIS_URL=redis://redis:6379/0)
+#   2. StatefulSet  : chạy pod redis + tự tạo PVC (ổ đĩa) cho pod đó
+#
+# Vì sao StatefulSet mà không phải Deployment?
+#   - Pod có tên cố định (redis-0), không đổi khi bị tạo lại
+#   - Mỗi pod có PVC riêng, gắn chặt với nó (volumeClaimTemplates); pod chết, tạo lại vẫn dùng đúng ổ cũ
+#   -> đúng thứ một app có lưu dữ liệu cần.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis              # = host trong REDIS_URL. Đổi tên ở đây thì phải đổi cả ConfigMap
+  namespace: tutor
+  labels:
+    app: redis
+spec:
+  selector:
+    app: redis             # gửi traffic tới các pod có label app=redis
+  ports:
+    - name: redis
+      port: 6379           # port của Service (backend gọi vào đây)
+      targetPort: 6379     # port của container
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  namespace: tutor
+  labels:
+    app: redis
+spec:
+  serviceName: redis       # Service "quản lý" StatefulSet này
+  replicas: 1              # Redis đơn; muốn nhiều bản cần cấu hình replication, không chỉ tăng số này
+  selector:
+    matchLabels:
+      app: redis           # StatefulSet quản lý các pod có label này...
+  template:                # ...và đây là khuôn để tạo pod
+    metadata:
+      labels:
+        app: redis         # ...nên label ở đây phải khớp selector
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args:
+            - redis-server
+            - --appendonly
+            - "yes"                  # ghi mọi thay đổi ra file (AOF) trong /data -> restart không mất dữ liệu
+            - --maxmemory
+            - "96mb"                 # Redis tự giới hạn RAM, thấp hơn limit bên dưới để không bị OOMKilled
+            - --maxmemory-policy
+            - allkeys-lru            # đầy thì xóa key ít dùng nhất (hợp với cache)
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            requests:                # scheduler dùng số này để chọn node
+              cpu: 50m               # 50 milli-core = 5% của 1 core
+              memory: 64Mi
+            limits:                  # vượt memory limit -> container bị kill (OOMKilled)
+              memory: 128Mi
+          readinessProbe:            # sẵn sàng nhận traffic chưa? chưa -> Service không gửi request vào
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:             # còn sống không? fail liên tục -> kubelet restart container
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          volumeMounts:
+            - name: data
+              mountPath: /data       # thư mục Redis ghi file AOF; được gắn vào PVC "data" bên dưới
+  volumeClaimTemplates:              # khuôn PVC: mỗi pod tự có 1 PVC tên data-<tên-pod> (data-redis-0)
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]   # chỉ 1 node được mount tại một thời điểm
+        storageClassName: local-path     # dùng provisioner vừa cài
+        resources:
+          requests:
+            storage: 1Gi

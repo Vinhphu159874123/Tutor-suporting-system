@@ -1,0 +1,19 @@
+apiVersion: v1
+data:
+  AI_RECOMMENDER_URL: http://localhost:3004
+  ALLOWED_ORIGINS: http://tutor.local
+  API_V1_STR: /api/v1
+  BCRYPT_ROUNDS: "12"
+  ENVIRONMENT: production
+  HCMUT_DATACORE_URL: http://localhost:3002
+  HCMUT_LIBRARY_URL: http://localhost:3003
+  HCMUT_SSO_URL: http://localhost:3001
+  JWT_ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+  JWT_ALGORITHM: HS256
+  PROJECT_NAME: HCMUT Tutor Support Systemx
+  REDIS_URL: redis://redis:6379/0
+  SUPABASE_URL: https://lrycytjxsufexhybzkkr.supabase.co
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: tutor

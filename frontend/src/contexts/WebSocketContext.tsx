@@ -62,10 +62,12 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
 
     try {
       const apiBaseUrl = process.env.REACT_APP_API_URL || 'http://localhost:8000';
-      const wsProtocol = apiBaseUrl.startsWith('https') ? 'wss:' : 'ws:';
-      
+      // Relative base URL (e.g. "/api/v1" behind a reverse proxy) -> use the page's own host
+      const isRelative = apiBaseUrl.startsWith('/');
+      const wsProtocol = (isRelative ? window.location.protocol : apiBaseUrl).startsWith('https') ? 'wss:' : 'ws:';
+
       // Remove /api/v1 from base URL if exists, we'll add it back
-      let wsHost = apiBaseUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      let wsHost = isRelative ? window.location.host : apiBaseUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
       wsHost = wsHost.replace(/\/api\/v1\/?$/, '');
       
       const wsUrl = `${wsProtocol}//${wsHost}/api/v1/ws?token=${encodeURIComponent(token)}`;

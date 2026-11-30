@@ -1,0 +1,92 @@
+# Backend FastAPI. Gồm:
+#   1. Service    : tên DNS "backend" — nginx của frontend gọi http://backend:8000 (frontend/nginx.conf)
+#   2. Deployment : chạy pod backend từ image trên Docker Hub
+#
+# Deployment (không phải StatefulSet) vì backend không lưu dữ liệu trong pod:
+# dữ liệu ở Supabase, cache ở Redis -> pod nào cũng như nhau, chết thì tạo pod mới là xong.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend            # PHẢI là "backend": nginx.conf có proxy_pass http://backend:8000
+  namespace: tutor
+  labels:
+    app: backend
+spec:
+  selector:
+    app: backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http     # trỏ tới port tên "http" của container (khai báo bên dưới)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: tutor
+  labels:
+    app: backend
+spec:
+  # 1 replica trước: WebSocket giữ kết nối trong RAM của từng pod, nhiều pod thì thông báo
+  # realtime có thể không tới đúng người. Thử scale lên 2 sau khi mọi thứ chạy ổn.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: vinhphu113/tutor-backend:v1
+          # Ghi đè CMD trong Dockerfile (--workers 4, ~364MiB) -> 2 worker (~200MiB).
+          # Trên k8s scale bằng số pod, không cần nhiều worker trong 1 pod. Không phải build lại image.
+          command:
+            - gunicorn
+            - app.main:app
+            - --workers=2
+            - --worker-class=uvicorn.workers.UvicornWorker
+            - --bind=0.0.0.0:8000
+            - --timeout=120
+            - --access-logfile=-
+            - --error-logfile=-
+          ports:
+            - name: http
+              containerPort: 8000
+          # Thay cho "docker run --env-file .env":
+          # nạp TẤT CẢ key trong ConfigMap và Secret thành biến môi trường
+          envFrom:
+            - configMapRef:
+                name: backend-config
+            - secretRef:
+                name: backend-secret
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              memory: 384Mi        # vượt -> OOMKilled. Không đặt CPU limit để tránh bị bóp CPU lúc khởi động
+          # startupProbe: cho app tối đa 30 x 2s = 60s để khởi động.
+          # Trong lúc này liveness/readiness chưa chạy -> không bị restart oan khi khởi động chậm.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          # LƯU Ý: /health của app luôn trả "healthy" (viết cứng trong main.py), kể cả khi mất DB.
+          # Probe này chỉ biết process còn trả lời HTTP, không biết DB có kết nối không.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3

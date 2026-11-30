@@ -1,0 +1,71 @@
+# Frontend React (file tĩnh) + nginx. Gồm:
+#   1. Service    : tên DNS "frontend" — Ingress sẽ trỏ "/" vào đây
+#   2. Deployment : 2 pod nginx, rải ra 2 node khác nhau
+#
+# Phải apply backend TRƯỚC: nginx resolve tên "backend" lúc khởi động,
+# chưa có Service backend -> nginx crash ("host not found in upstream").
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: tutor
+  labels:
+    app: frontend
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: tutor
+  labels:
+    app: frontend
+spec:
+  replicas: 2              # nginx rất nhẹ -> chạy 2 để thấy load balancing và chịu được 1 node chết
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      # Rải đều pod theo node (hostname): 2 pod -> 2 node khác nhau nếu được.
+      # ScheduleAnyway: không đủ node thì vẫn chạy chứ không treo Pending.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: frontend
+      containers:
+        - name: frontend
+          image: vinhphu113/tutor-frontend:v3
+          ports:
+            - name: http
+              containerPort: 80
+          # Không có env: REACT_APP_API_URL đã được build cứng vào JS (ARG trong Dockerfile)
+          resources:
+            requests:
+              cpu: 20m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          readinessProbe:
+            httpGet:
+              path: /health       # location /health trong nginx.conf, trả 200 "healthy"
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
