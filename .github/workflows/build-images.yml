@@ -1,0 +1,71 @@
+# CI: mỗi lần push code -> build 2 image và đẩy lên Docker Hub.
+# Chạy trên máy ảo của GitHub (runner), không phải laptop hay cluster của bạn.
+#
+# Cần 2 GitHub Secrets (Settings -> Secrets and variables -> Actions):
+#   DOCKERHUB_USERNAME  : vinhphu113
+#   DOCKERHUB_TOKEN     : access token Docker Hub (Read & Write)
+#
+# Tag image = 7 ký tự đầu của mã commit (vd: tutor-backend:0129aef)
+#   -> mỗi commit một image riêng, biết chính xác image nào build từ code nào.
+
+name: Build & push images
+
+# KHI NÀO chạy
+on:
+  push:
+    branches: [main, devops/k8s]
+    paths:                       # chỉ chạy khi code app / Dockerfile đổi (sửa k8s/*.yaml thì không build lại)
+      - "backend/**"
+      - "frontend/**"
+      - ".github/workflows/build-images.yml"
+  workflow_dispatch:             # cho phép bấm nút "Run workflow" trên tab Actions để chạy tay
+
+# CHẠY CÁI GÌ: 1 job, chạy 2 lần song song nhờ matrix (1 lần backend, 1 lần frontend)
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ubuntu-latest       # máy ảo Ubuntu sạch do GitHub cấp, xong là bị xóa
+    strategy:
+      matrix:
+        include:
+          - name: backend
+            context: .           # backend build từ gốc repo (COPY backend/...)
+            dockerfile: backend/Dockerfile.prod
+          - name: frontend
+            context: frontend    # frontend build từ thư mục frontend (COPY package*.json)
+            dockerfile: frontend/Dockerfile.prod
+
+    steps:
+      # 1. Lấy code của commit vừa push về máy runner (giống git clone)
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 2. Tính tag ngắn từ mã commit
+      - name: Short SHA
+        id: vars
+        run: echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # 3. Bật Buildx (BuildKit) — builder mới của Docker, hỗ trợ cache
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 4. docker login bằng secrets (không bao giờ ghi token thẳng vào file này)
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # 5. docker build + docker push trong 1 bước
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/tutor-${{ matrix.name }}:${{ steps.vars.outputs.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/tutor-${{ matrix.name }}:latest
+          # Cache layer giữa các lần chạy -> lần sau nhanh hơn nhiều (npm ci, pip install không chạy lại nếu không đổi)
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
