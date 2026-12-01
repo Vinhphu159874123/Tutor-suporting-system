@@ -1,0 +1,37 @@
+# ArgoCD Application: "hãy giữ cho namespace tutor trên cluster luôn giống thư mục k8s/ trên GitHub".
+#
+# Application là một CRD (loại tài nguyên mới) do ArgoCD cài thêm vào k8s.
+# File này nằm NGOÀI thư mục k8s/ để ArgoCD không tự quản lý chính nó (tránh vòng lặp).
+#
+# Apply 1 lần bằng tay:  kubectl apply -f argocd/tutor-app.yaml
+# Sau đó mọi thay đổi trong k8s/ chỉ cần git push.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tutor
+  namespace: argocd              # Application luôn nằm trong namespace của ArgoCD
+spec:
+  project: default               # AppProject: nhóm quyền (repo/namespace nào được phép). "default" = cho phép tất cả
+
+  # NGUỒN: lấy manifest ở đâu
+  source:
+    repoURL: https://github.com/Vinhphu159874123/Tutor-suporting-system.git
+    targetRevision: devops/k8s   # nhánh theo dõi. Sau khi merge vào main thì đổi thành main
+    path: k8s                    # thư mục chứa manifest
+
+  # ĐÍCH: apply vào đâu
+  destination:
+    server: https://kubernetes.default.svc   # = chính cluster mà ArgoCD đang chạy trong
+    namespace: tutor                          # namespace mặc định cho manifest không ghi namespace
+
+  # CÁCH ĐỒNG BỘ
+  # Bắt đầu ở chế độ THỦ CÔNG: ArgoCD chỉ so sánh và báo OutOfSync, bạn bấm "Sync" mới apply.
+  # -> nhìn được ArgoCD định làm gì trước khi nó làm thật.
+  # Khi đã quen, bỏ comment khối "automated" để ArgoCD tự apply mỗi khi git đổi.
+  syncPolicy:
+    # automated:
+    #   prune: true      # file bị xóa khỏi git -> xóa tài nguyên tương ứng trên cluster
+    #   selfHeal: true   # ai đó sửa tay trên cluster -> tự trả về đúng như git
+    syncOptions:
+      - CreateNamespace=true     # namespace tutor chưa có thì tự tạo
