@@ -41,7 +41,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: vinhphu113/tutor-backend:v1
+          image: vinhphu113/tutor-backend:fbd61d5
           # Ghi đè CMD trong Dockerfile (--workers 4, ~364MiB) -> 2 worker (~200MiB).
           # Trên k8s scale bằng số pod, không cần nhiều worker trong 1 pod. Không phải build lại image.
           command:

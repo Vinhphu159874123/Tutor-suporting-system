@@ -48,7 +48,7 @@ spec:
               app: frontend
       containers:
         - name: frontend
-          image: vinhphu113/tutor-frontend:v3
+          image: vinhphu113/tutor-frontend:fbd61d5
           ports:
             - name: http
               containerPort: 80
