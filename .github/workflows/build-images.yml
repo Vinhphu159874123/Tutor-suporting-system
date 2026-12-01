@@ -69,3 +69,38 @@ jobs:
           # Cache layer giữa các lần chạy -> lần sau nhanh hơn nhiều (npm ci, pip install không chạy lại nếu không đổi)
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # CD (nửa đầu): sau khi CẢ 2 image build xong, sửa tag image trong k8s/*.yaml rồi commit ngược lại repo.
+  # ArgoCD (nửa sau) thấy k8s/ đổi -> tự deploy image mới lên cluster.
+  #
+  # Không bị vòng lặp vô hạn vì: (1) commit này chỉ đổi k8s/ — không nằm trong `paths` ở trên,
+  # (2) push bằng GITHUB_TOKEN không kích hoạt workflow mới.
+  update-manifests:
+    name: Update image tags in k8s/
+    needs: build                 # chờ cả 2 image lên Docker Hub -> không trỏ tới image chưa tồn tại
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write            # mặc định CI chỉ được ĐỌC repo; cần quyền GHI để push commit
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}   # checkout theo nhánh (không phải commit cố định) để push được
+
+      - name: Set image tags to this commit
+        run: |
+          SHA="${GITHUB_SHA::7}"
+          # "image: vinhphu113/tutor-backend:<cũ>" -> "image: vinhphu113/tutor-backend:<SHA>"
+          sed -i -E "s#(image: [^/]+/tutor-backend):.*#\1:${SHA}#"  k8s/backend.yaml
+          sed -i -E "s#(image: [^/]+/tutor-frontend):.*#\1:${SHA}#" k8s/frontend.yaml
+          grep -n "image:" k8s/backend.yaml k8s/frontend.yaml
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add k8s/backend.yaml k8s/frontend.yaml
+          git diff --cached --quiet && { echo "No change"; exit 0; }
+          git commit -m "deploy: images ${GITHUB_SHA::7}"
+          git pull --rebase origin "${GITHUB_REF_NAME}"   # phòng khi có ai push trong lúc CI chạy
+          git push origin "HEAD:${GITHUB_REF_NAME}"

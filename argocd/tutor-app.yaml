@@ -30,8 +30,8 @@ spec:
   # -> nhìn được ArgoCD định làm gì trước khi nó làm thật.
   # Khi đã quen, bỏ comment khối "automated" để ArgoCD tự apply mỗi khi git đổi.
   syncPolicy:
-    # automated:
-    #   prune: true      # file bị xóa khỏi git -> xóa tài nguyên tương ứng trên cluster
-    #   selfHeal: true   # ai đó sửa tay trên cluster -> tự trả về đúng như git
+    automated:
+       prune: true      # file bị xóa khỏi git -> xóa tài nguyên tương ứng trên cluster
+       selfHeal: true   # ai đó sửa tay trên cluster -> tự trả về đúng như git
     syncOptions:
       - CreateNamespace=true     # namespace tutor chưa có thì tự tạo
