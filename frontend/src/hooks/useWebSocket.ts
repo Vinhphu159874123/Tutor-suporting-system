@@ -38,6 +38,7 @@ export const useWebSocket = (options: UseWebSocketOptions = {}): UseWebSocketRet
   const [isConnected, setIsConnected] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const intentionalCloseRef = useRef(false);
 
@@ -78,15 +79,19 @@ export const useWebSocket = (options: UseWebSocketOptions = {}): UseWebSocketRet
       ws.onopen = () => {
         setIsConnected(true);
         reconnectAttemptsRef.current = 0;
-        
-        // Send ping to keep connection alive
-        const pingInterval = setInterval(() => {
+
+        if (pingIntervalRef.current) {
+          clearInterval(pingIntervalRef.current);
+        }
+        // Send ping every 20s (< 60s Redis presence TTL)
+        pingIntervalRef.current = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'ping' }));
-          } else {
-            clearInterval(pingInterval);
+          } else if (pingIntervalRef.current) {
+            clearInterval(pingIntervalRef.current);
+            pingIntervalRef.current = null;
           }
-        }, 30000); // Ping every 30 seconds
+        }, 20000);
 
         onConnect?.();
       };
@@ -115,6 +120,11 @@ export const useWebSocket = (options: UseWebSocketOptions = {}): UseWebSocketRet
         setIsConnected(false);
         wsRef.current = null;
 
+        if (pingIntervalRef.current) {
+          clearInterval(pingIntervalRef.current);
+          pingIntervalRef.current = null;
+        }
+
         onDisconnect?.();
 
         // Attempt reconnection unless it was intentional
@@ -139,6 +149,11 @@ export const useWebSocket = (options: UseWebSocketOptions = {}): UseWebSocketRet
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;
+    }
+
+    if (pingIntervalRef.current) {
+      clearInterval(pingIntervalRef.current);
+      pingIntervalRef.current = null;
     }
 
     if (wsRef.current) {

@@ -12,6 +12,8 @@ from app.core.database import engine, create_tables
 from app.core.config import settings
 from app.events import register_all_listeners
 from app.core.cache import close_redis
+from app.websocket import manager
+from app.api.websocket_api import handle_expired_users
 
 # Load environment variables
 load_dotenv()
@@ -83,7 +85,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 @app.on_event("startup")
 async def startup_event():
-    """Create database tables and register event listeners on startup"""
+    """Create database tables, start WebSocket manager, and register event listeners"""
     try:
         # Register event listeners
         register_all_listeners()
@@ -95,11 +97,15 @@ async def startup_event():
     except Exception as e:
         print(f"⚠️  Database connection failed: {e}")
         print("⚠️  API will run without database connection for testing")
+
+    # Start Redis Pub/Sub subscriber and presence expiry sweeper
+    await manager.start(on_users_expired=handle_expired_users)
     print("🚀 HCMUT Tutor Support System API is starting up...")
 
 @app.on_event("shutdown")
 async def shutdown_event():
     """Cleanup on shutdown"""
+    await manager.stop()
     await close_redis()
     print("🔄 HCMUT Tutor Support System API is shutting down...")
 

@@ -6,9 +6,9 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from typing import Optional
+from typing import List, Optional
 
-from app.core.database import get_db
+from app.core.database import AsyncSessionLocal, get_db
 from app.core.dependencies import get_current_user
 from app.models.database import User, StudyGroupMember, StudyGroupMessage
 from app.websocket.manager import manager
@@ -82,7 +82,7 @@ async def websocket_endpoint(
     user_id = user.user_id
     
     # Connect user
-    await manager.connect(user_id, websocket, metadata={
+    conn_id, became_online = await manager.connect(user_id, websocket, metadata={
         'user_name': user.full_name,
         'email': user.email
     })
@@ -95,8 +95,9 @@ async def websocket_endpoint(
         'user_name': user.full_name
     })
     
-    # Broadcast user online status to their groups
-    await broadcast_online_status(user_id, True, db)
+    # Broadcast user online status only when transitioning offline -> online cluster-wide
+    if became_online:
+        await broadcast_online_status(user_id, True, db)
     
     try:
         while True:
@@ -108,7 +109,8 @@ async def websocket_endpoint(
             
             # Handle different message types
             if message_type == 'ping':
-                # Respond to keep-alive ping
+                # Refresh Redis presence TTL and respond to keep-alive ping
+                await manager.heartbeat(user_id, conn_id)
                 await websocket.send_json({
                     'type': 'pong',
                     'timestamp': datetime.now(timezone(timedelta(hours=7))).isoformat()
@@ -131,16 +133,26 @@ async def websocket_endpoint(
     
     except WebSocketDisconnect:
         logger.info(f"🔌 User {user_id} disconnected")
-        manager.disconnect(user_id, websocket)
-        # Broadcast user offline status if fully disconnected
-        if not manager.is_online(user_id):
+        became_offline = await manager.disconnect(user_id, conn_id)
+        if became_offline:
             await broadcast_online_status(user_id, False, db)
     except Exception as e:
         logger.error(f"❌ WebSocket error for user {user_id}: {str(e)}", exc_info=True)
-        manager.disconnect(user_id, websocket)
-        # Broadcast user offline status if fully disconnected
-        if not manager.is_online(user_id):
+        became_offline = await manager.disconnect(user_id, conn_id)
+        if became_offline:
             await broadcast_online_status(user_id, False, db)
+
+
+async def handle_expired_users(user_ids: List[int]) -> None:
+    """Broadcast offline status for users whose Redis presence TTL expired."""
+    if not user_ids:
+        return
+    async with AsyncSessionLocal() as db:
+        for uid in user_ids:
+            try:
+                await broadcast_online_status(uid, False, db)
+            except Exception as e:
+                logger.warning(f"Failed to broadcast expired offline for user {uid}: {e}")
 
 
 async def broadcast_online_status(user_id: int, is_online: bool, db: AsyncSession):
@@ -309,9 +321,9 @@ async def handle_typing_indicator(data: dict, user: User, db: AsyncSession):
 @router.get("/ws/stats")
 async def get_websocket_stats(current_user: User = Depends(get_current_user)):
     """
-    Get WebSocket connection statistics (admin only)
+    Get WebSocket connection statistics across the cluster
     """
-    return manager.get_stats()
+    return await manager.get_stats_cluster()
 
 
 @router.get("/ws/status/{user_id}")
@@ -320,12 +332,12 @@ async def check_user_online_status(
     current_user: User = Depends(get_current_user)
 ):
     """
-    Check if a specific user is online
+    Check if a specific user is online across any pod
     """
     return {
         'user_id': user_id,
-        'is_online': manager.is_online(user_id),
-        'connection_count': manager.get_connection_count(user_id)
+        'is_online': await manager.is_online_cluster(user_id),
+        'connection_count': await manager.get_connection_count_cluster(user_id)
     }
 
 
@@ -336,33 +348,29 @@ async def get_group_online_users(
     current_user: User = Depends(get_current_user)
 ):
     """
-    Get list of online users in a study group
+    Get list of online users in a study group across all pods
     """
-    # Get all group members
     members_result = await db.execute(
-        select(StudyGroupMember).where(
+        select(StudyGroupMember.user_id).where(
             StudyGroupMember.group_id == group_id,
             StudyGroupMember.status == 'active'
         )
     )
-    members = members_result.scalars().all()
-    
-    # Check which members are online
+    member_user_ids = [row[0] for row in members_result.all()]
+    online_ids = await manager.get_online_users_in_list(member_user_ids)
+
     online_users = []
-    for member in members:
-        if manager.is_online(member.user_id):
-            # Get user info
-            user_result = await db.execute(
-                select(User).where(User.user_id == member.user_id)
-            )
-            user = user_result.scalar_one_or_none()
-            if user:
-                online_users.append({
-                    'user_id': user.user_id,
-                    'full_name': user.full_name,
-                    'is_online': True
-                })
-    
+    if online_ids:
+        users_result = await db.execute(
+            select(User).where(User.user_id.in_(online_ids))
+        )
+        for user in users_result.scalars().all():
+            online_users.append({
+                'user_id': user.user_id,
+                'full_name': user.full_name,
+                'is_online': True
+            })
+
     return {
         'group_id': group_id,
         'online_count': len(online_users),

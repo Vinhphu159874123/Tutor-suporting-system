@@ -32,9 +32,10 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
   const wsRef = useRef<WebSocket | null>(null);
   const subscribersRef = useRef<Set<(message: WebSocketMessage) => void>>(new Set());
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const intentionalCloseRef = useRef(false);
   const reconnectAttemptsRef = useRef(0);
-  const maxReconnectAttempts = 5;
-  const reconnectInterval = 3000;
+  const maxReconnectAttempts = 20;
 
   const getToken = useCallback(() => {
     const authStorage = localStorage.getItem('auth-storage');
@@ -77,15 +78,19 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
       ws.onopen = () => {
         setIsConnected(true);
         reconnectAttemptsRef.current = 0;
-        
-        // Send ping to keep connection alive
-        const pingInterval = setInterval(() => {
+
+        if (pingIntervalRef.current) {
+          clearInterval(pingIntervalRef.current);
+        }
+        // Send ping every 20s (< 60s Redis presence TTL)
+        pingIntervalRef.current = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'ping' }));
-          } else {
-            clearInterval(pingInterval);
+          } else if (pingIntervalRef.current) {
+            clearInterval(pingIntervalRef.current);
+            pingIntervalRef.current = null;
           }
-        }, 30000);
+        }, 20000);
       };
 
       ws.onmessage = (event) => {
@@ -114,17 +119,23 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
         console.error('❌ WebSocket error:', error);
       };
 
-      ws.onclose = (event) => {
+      ws.onclose = () => {
         setIsConnected(false);
         wsRef.current = null;
 
-        // Attempt reconnection
-        if (reconnectAttemptsRef.current < maxReconnectAttempts) {
+        if (pingIntervalRef.current) {
+          clearInterval(pingIntervalRef.current);
+          pingIntervalRef.current = null;
+        }
+
+        // Attempt reconnection with exponential backoff (survives rolling updates)
+        if (!intentionalCloseRef.current && reconnectAttemptsRef.current < maxReconnectAttempts) {
           reconnectAttemptsRef.current++;
-          
+          const delay = Math.min(2000 * Math.pow(2, reconnectAttemptsRef.current - 1), 30000);
+
           reconnectTimeoutRef.current = setTimeout(() => {
             connect();
-          }, reconnectInterval);
+          }, delay);
         }
       };
     } catch (error) {
@@ -152,9 +163,19 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
   useEffect(() => {
     // Only connect if user is authenticated
     if (isAuthenticated) {
+      intentionalCloseRef.current = false;
       connect();
     } else {
       // Disconnect if user logs out
+      intentionalCloseRef.current = true;
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+        reconnectTimeoutRef.current = null;
+      }
+      if (pingIntervalRef.current) {
+        clearInterval(pingIntervalRef.current);
+        pingIntervalRef.current = null;
+      }
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
@@ -163,8 +184,14 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({ children }
     }
 
     return () => {
+      intentionalCloseRef.current = true;
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
+        reconnectTimeoutRef.current = null;
+      }
+      if (pingIntervalRef.current) {
+        clearInterval(pingIntervalRef.current);
+        pingIntervalRef.current = null;
       }
       if (wsRef.current) {
         wsRef.current.close();

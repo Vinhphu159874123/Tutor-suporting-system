@@ -44,20 +44,20 @@ async def get_redis() -> Optional[aioredis.Redis]:
         return _redis_client
 
     try:
-        is_upstash = "upstash.io" in settings.REDIS_URL
+        use_tls = settings.REDIS_URL.startswith("rediss://")
 
-        if is_upstash:
-            # Upstash yêu cầu TLS — dùng rediss:// URL
+        if use_tls:
+            # TLS Redis (rediss://)
             _redis_client = aioredis.from_url(
                 settings.REDIS_URL,
                 encoding="utf-8",
                 decode_responses=True,
                 socket_connect_timeout=1.0,
                 socket_timeout=1.0,
-                ssl_cert_reqs=None,          # tắt cert verification (Upstash self-signed)
+                ssl_cert_reqs=None,
             )
         else:
-            # Local Redis — kết nối thường
+            # Standard Redis (redis://)
             _redis_client = aioredis.from_url(
                 settings.REDIS_URL,
                 encoding="utf-8",
@@ -68,13 +68,32 @@ async def get_redis() -> Optional[aioredis.Redis]:
 
         # Ping để xác nhận kết nối (async)
         await _redis_client.ping()
-        print(f"✅ Redis (async) connected successfully ({'TLS/Upstash' if is_upstash else 'standard'})")
+        print(f"✅ Redis (async) connected successfully ({'TLS' if use_tls else 'standard'})")
 
     except Exception as e:
         logger.warning(f"⚠️  Redis connection failed: {e}. Continuing without cache.")
         _redis_client = None
 
     return _redis_client
+
+
+async def create_redis_pubsub_client() -> aioredis.Redis:
+    """
+    Create a dedicated async Redis client for long-lived Pub/Sub subscriptions.
+    Uses socket_timeout=None so idle Pub/Sub reads do not time out.
+    """
+    use_tls = settings.REDIS_URL.startswith("rediss://")
+    kwargs = {
+        "encoding": "utf-8",
+        "decode_responses": True,
+        "socket_connect_timeout": 5.0,
+        "socket_timeout": None,
+        "health_check_interval": 30,
+        "retry_on_timeout": True,
+    }
+    if use_tls:
+        kwargs["ssl_cert_reqs"] = None
+    return aioredis.from_url(settings.REDIS_URL, **kwargs)
 
 
 async def close_redis() -> None:
@@ -129,7 +148,7 @@ async def set_cached(key: str, value: Any, ttl: int = 60) -> bool:
 
 async def delete_cached(pattern: str) -> int:
     """
-    Xóa tất cả keys khớp với pattern.
+    Xóa tất cả keys khớp với pattern bằng SCAN (non-blocking, không dùng KEYS).
     Trả về số lượng keys đã xóa.
     """
     try:
@@ -137,9 +156,16 @@ async def delete_cached(pattern: str) -> int:
         if client is None:
             return 0
 
-        keys = await client.keys(pattern)   # non-blocking
-        if keys:
-            return await client.delete(*keys)   # non-blocking
+        deleted = 0
+        batch: list[str] = []
+        async for key in client.scan_iter(match=pattern, count=200):
+            batch.append(key)
+            if len(batch) >= 500:
+                deleted += await client.delete(*batch)
+                batch.clear()
+        if batch:
+            deleted += await client.delete(*batch)
+        return deleted
     except Exception as e:
         logger.warning(f"⚠️  Cache delete error for pattern '{pattern}': {e}")
     return 0

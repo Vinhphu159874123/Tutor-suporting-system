@@ -59,26 +59,25 @@ class TutorRegistrationListener(BaseListener):
                 await notif_repo.commit()
                 logger.info(f"Bulk inserted notifications for {len(recipient_ids)} recipient(s)")
 
-                # WebSocket push for online users
+                # WebSocket push across all pods
                 ws_payload = {
                     "title":    "Đơn đăng ký Tutor mới",
                     "message":  message,
                     "tutor_id": tutor_id,
                 }
-                online_count = 0
+                pushed_count = 0
                 for uid in recipient_ids:
-                    if manager.is_online(uid):
-                        try:
-                            await manager.notify_user(
-                                user_id=uid,
-                                notification_type="tutor_registration",
-                                data=ws_payload
-                            )
-                            online_count += 1
-                        except Exception as ws_err:
-                            logger.warning(f"WebSocket push failed for user {uid}: {ws_err}")
+                    try:
+                        await manager.notify_user(
+                            user_id=uid,
+                            notification_type="tutor_registration",
+                            data=ws_payload
+                        )
+                        pushed_count += 1
+                    except Exception as ws_err:
+                        logger.warning(f"WebSocket push failed for user {uid}: {ws_err}")
 
-                logger.info(f"WebSocket push: {online_count}/{len(recipient_ids)} online")
+                logger.info(f"WebSocket push published for {pushed_count}/{len(recipient_ids)} recipient(s)")
 
         except Exception as e:
             logger.error(f"Error in TutorRegistrationListener: {e}", exc_info=True)
@@ -164,7 +163,7 @@ class TutorSubjectRegistrationListener(BaseListener):
                 )
                 await notif_repo.commit()
 
-                # WebSocket push for online coordinators
+                # WebSocket push across all pods for coordinators
                 ws_payload = {
                     "title":           "Đơn đăng ký dạy môn mới",
                     "message":         coord_message,
@@ -173,33 +172,31 @@ class TutorSubjectRegistrationListener(BaseListener):
                     "subject_code":    subject_code,
                     "subject_name":    subject_name,
                 }
-                online_count = 0
+                pushed_count = 0
                 for uid in coordinator_ids:
-                    if manager.is_online(uid):
-                        try:
-                            await manager.notify_user(
-                                user_id=uid,
-                                notification_type="subject_registration",
-                                data=ws_payload
-                            )
-                            online_count += 1
-                        except Exception as ws_err:
-                            logger.warning(f"WebSocket push failed for coordinator {uid}: {ws_err}")
-
-                # WebSocket confirmation for tutor
-                if manager.is_online(tutor_user_id):
                     try:
                         await manager.notify_user(
-                            user_id=tutor_user_id,
-                            notification_type="subject_registration_submitted",
-                            data={"title": "Đơn đăng ký đã được gửi", "message": tutor_message}
+                            user_id=uid,
+                            notification_type="subject_registration",
+                            data=ws_payload
                         )
+                        pushed_count += 1
                     except Exception as ws_err:
-                        logger.warning(f"WebSocket push to tutor failed: {ws_err}")
+                        logger.warning(f"WebSocket push failed for coordinator {uid}: {ws_err}")
+
+                # WebSocket confirmation for tutor
+                try:
+                    await manager.notify_user(
+                        user_id=tutor_user_id,
+                        notification_type="subject_registration_submitted",
+                        data={"title": "Đơn đăng ký đã được gửi", "message": tutor_message}
+                    )
+                except Exception as ws_err:
+                    logger.warning(f"WebSocket push to tutor failed: {ws_err}")
 
                 logger.info(
                     f"Done: {len(coordinator_ids)} coordinator(s) notified, "
-                    f"{online_count} online push sent"
+                    f"{pushed_count} WebSocket push(es) published"
                 )
 
         except Exception as e:

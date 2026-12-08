@@ -72,16 +72,15 @@ class SessionCreatedListener(BaseListener):
                 )
                 await db.commit()
                 
-                # WebSocket push if online
-                if manager.is_online(tutor_user_id):
-                    try:
-                        await manager.notify_user(
-                            user_id=tutor_user_id,
-                            notification_type="session_booked",
-                            data={"title": "Lịch học mới", "message": message, "session_id": session_id}
-                        )
-                    except Exception as ws_err:
-                        logger.warning(f"WebSocket push failed: {ws_err}")
+                # Publish WebSocket notification across all pods
+                try:
+                    await manager.notify_user(
+                        user_id=tutor_user_id,
+                        notification_type="session_booked",
+                        data={"title": "Lịch học mới", "message": message, "session_id": session_id}
+                    )
+                except Exception as ws_err:
+                    logger.warning(f"WebSocket push failed: {ws_err}")
                 
                 logger.info(f"Notification sent to tutor user_id={tutor_user_id} for session {session_id}")
                 
