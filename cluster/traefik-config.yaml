@@ -1,0 +1,28 @@
+# Cấu hình thêm cho Traefik do RKE2 cài sẵn (chart rke2-traefik).
+# Đây là hạ tầng CLUSTER (dùng chung mọi app), không phải của app tutor -> để ngoài k8s/.
+#
+# Vấn đề: Traefik ghi địa chỉ vào status của Ingress bằng cách lấy IP của Service rke2-traefik,
+# nhưng Service đó là ClusterIP (Traefik nghe thẳng trên port 80/443 của node) -> không có IP
+# -> Ingress không có ADDRESS -> ArgoCD báo health "Progressing" mãi.
+#
+# Sửa: tắt cách lấy IP từ Service, thay bằng IP cố định của 1 node.
+#
+# Không sửa thẳng DaemonSet rke2-traefik: RKE2 quản lý nó qua Helm và sẽ ghi đè lại.
+# HelmChartConfig là cách RKE2 cho phép ghi đè values của chart nó cài.
+#
+# Apply: kubectl apply -f cluster/traefik-config.yaml
+# RKE2 sẽ cài lại chart -> pod Traefik restart lần lượt (web gián đoạn vài giây).
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-traefik          # PHẢI trùng tên chart RKE2 (kubectl get helmchart -n kube-system)
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    providers:
+      kubernetesIngress:
+        publishedService:
+          enabled: false      # bỏ "lấy IP từ Service rke2-traefik"
+    additionalArguments:
+      - "--providers.kubernetesingress.ingressendpoint.ip=192.168.122.155"   # ghi IP worker1 vào status Ingress

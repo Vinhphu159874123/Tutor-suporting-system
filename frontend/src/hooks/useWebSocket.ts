@@ -68,8 +68,12 @@ export const useWebSocket = (options: UseWebSocketOptions = {}): UseWebSocketRet
     try {
       // Determine WebSocket URL based on API base URL
       const apiBaseUrl = process.env.REACT_APP_API_URL || 'http://localhost:8000';
-      const wsProtocol = apiBaseUrl.startsWith('https') ? 'wss:' : 'ws:';
-      const wsHost = apiBaseUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+      // Relative base URL (e.g. "/api/v1" behind a reverse proxy) -> use the page's own host
+      const isRelative = apiBaseUrl.startsWith('/');
+      const wsProtocol = (isRelative ? window.location.protocol : apiBaseUrl).startsWith('https') ? 'wss:' : 'ws:';
+      // Strip any trailing /api/v1 — it is added back below
+      const wsHost = (isRelative ? window.location.host : apiBaseUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''))
+        .replace(/\/api\/v1\/?$/, '');
       const wsUrl = `${wsProtocol}//${wsHost}/api/v1/ws?token=${encodeURIComponent(token)}`;
 
 
