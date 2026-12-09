@@ -25,6 +25,13 @@ spec:
     server: https://kubernetes.default.svc   # = chính cluster mà ArgoCD đang chạy trong
     namespace: tutor                          # namespace mặc định cho manifest không ghi namespace
 
+  # Avoid fighting HorizontalPodAutoscaler when HPA scales Deployment replicas
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
+
   # CÁCH ĐỒNG BỘ
   # Bắt đầu ở chế độ THỦ CÔNG: ArgoCD chỉ so sánh và báo OutOfSync, bạn bấm "Sync" mới apply.
   # -> nhìn được ArgoCD định làm gì trước khi nó làm thật.
