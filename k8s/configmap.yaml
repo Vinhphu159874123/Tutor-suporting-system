@@ -10,7 +10,7 @@ metadata:
   namespace: tutor
 data:
   AI_RECOMMENDER_URL: http://localhost:3004
-  ALLOWED_ORIGINS: http://tutor.local
+  ALLOWED_ORIGINS: http://tss-rke2-nlb-8ef8cb3fd2fb2392.elb.ap-southeast-2.amazonaws.com
   API_V1_STR: /api/v1
   BCRYPT_ROUNDS: "12"
   ENVIRONMENT: production

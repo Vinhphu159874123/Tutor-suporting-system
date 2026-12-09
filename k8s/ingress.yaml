@@ -16,7 +16,7 @@ metadata:
 spec:
   ingressClassName: traefik    # controller nào xử lý Ingress này (kubectl get ingressclass)
   rules:
-    - host: tutor.local        # chỉ áp dụng cho request có header Host: tutor.local
+    - host: tss-rke2-nlb-8ef8cb3fd2fb2392.elb.ap-southeast-2.amazonaws.com        # chỉ áp dụng cho request có header Host: tutor.local
       http:
         paths:
           # Luật cụ thể hơn được ưu tiên: /api khớp trước "/"
