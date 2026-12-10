@@ -10,6 +10,25 @@ Provisions the AWS infrastructure for **Tutor Supporting System (TSS)**:
 
 ---
 
+## Deploy from PowerShell
+
+From the repository root, run the deployment script with PowerShell 7.4 or newer. It requires Terraform, Git, kubectl, and the OpenSSH client. Complete the AWS and Terraform setup below once, then publish `k8s/kustomization.yaml` to the `AWS_Hosting` branch so Argo CD can read it.
+
+```powershell
+$env:AWS_PROFILE = "tss-sydney"
+.\infra\deploy.ps1 -KeyPath "$env:USERPROFILE\Downloads\tss-rke2-key.pem" -SecretsFile .\backend\.env
+```
+
+Use the AWS profile and EC2 key for the deployment. The local env file must contain `DATABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. Keep it out of Git. The script uses your current public IPv4 for the Terraform run so the SSH and Kubernetes API rules work from your current network.
+
+Review the plan and confirm in Terraform. The script then fetches kubeconfig, waits for three Ready nodes, creates any missing Secrets, installs Argo CD, and registers the Tutor Application. It sets the current NLB hostname in the Application so Argo CD uses it for both the Ingress and CORS configuration. When the app is healthy and reachable through the NLB, the script prints its URL. Use `-ExpectedNodes` if you set a different initial worker count.
+
+If the script stops after creating resources, resolve the reported error and run it again against the same Terraform state. It reuses existing Secrets. To deploy a new application version to an existing cluster, push the manifest changes to `AWS_Hosting` for Argo CD to sync.
+
+The manual steps follow below.
+
+---
+
 ## 1. Prerequisites (Windows PowerShell)
 
 ```powershell
