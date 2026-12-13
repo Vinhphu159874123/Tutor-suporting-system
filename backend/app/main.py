@@ -107,6 +107,7 @@ async def shutdown_event():
     """Cleanup on shutdown"""
     await manager.stop()
     await close_redis()
+    await engine.dispose()
     print("🔄 HCMUT Tutor Support System API is shutting down...")
 
 @app.get("/")

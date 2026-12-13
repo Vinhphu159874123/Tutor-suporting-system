@@ -2,7 +2,6 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy import MetaData
 from app.core.config import settings
-from sqlalchemy.pool import NullPool
 
 # Create async engine with proper URL handling
 database_url = settings.DATABASE_URL
@@ -13,16 +12,17 @@ if database_url.startswith("postgresql://"):
 elif database_url.startswith("sqlite"):
     database_url = database_url.replace("sqlite:///", "sqlite+aiosqlite:///")
 
-engine = create_async_engine(
-    database_url,
-    echo=False,
-    future=True,
-    pool_pre_ping=False,  # Disable pre-ping for pooler
-    poolclass=NullPool,
-    execution_options={
-        "isolation_level": "AUTOCOMMIT"
-    },
-    connect_args={
+postgres_options = {
+    # Set the existing isolation mode before pool pre-ping runs on checkout.
+    "isolation_level": "AUTOCOMMIT",
+    # Per Gunicorn worker. Six pods plus two rollout pods can use up to
+    # 40 of the 48 Supavisor sessions with one worker per pod.
+    "pool_size": 4,
+    "max_overflow": 1,
+    "pool_timeout": 5,
+    "pool_pre_ping": True,
+    "pool_use_lifo": True,
+    "connect_args": {
         "prepared_statement_cache_size": 0,
         "statement_cache_size": 0,
         "server_settings": {
@@ -30,7 +30,13 @@ engine = create_async_engine(
             "application_name": "tutor_system"
         }
     }
+}
+
+engine_options = (
+    postgres_options if database_url.startswith("postgresql+asyncpg:")
+    else {"execution_options": {"isolation_level": "AUTOCOMMIT"}}
 )
+engine = create_async_engine(database_url, **engine_options)
 
 # Create session factory
 AsyncSessionLocal = async_sessionmaker(

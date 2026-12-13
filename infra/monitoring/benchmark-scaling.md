@@ -1,5 +1,7 @@
 # Benchmark scaling của Tutor trên AWS
 
+Xem [đợt đo mới sau tối ưu SQLAlchemy](benchmark-optimized.md) cho kết quả 2/4/6 pod và quyết định chọn HPA 40%. Các số liệu dưới đây thuộc đợt trước.
+
 Ngày 13/12/2026 · RKE2 v1.37.3+rke2r1 · AWS Sydney · tất cả mốc giờ bên dưới dùng UTC.
 
 ## Cách đo API

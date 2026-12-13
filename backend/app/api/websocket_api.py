@@ -59,7 +59,6 @@ async def get_current_user_from_token(token: str, db: AsyncSession) -> Optional[
 async def websocket_endpoint(
     websocket: WebSocket,
     token: str = Query(...),
-    db: AsyncSession = Depends(get_db)
 ):
     """
     Main WebSocket endpoint for real-time communication
@@ -72,8 +71,9 @@ async def websocket_endpoint(
     - chat_message: Send chat message to study group
     - typing: Typing indicator
     """
-    # Authenticate user
-    user = await get_current_user_from_token(token, db)
+    # Release the connection before waiting for the next WebSocket message.
+    async with AsyncSessionLocal() as db:
+        user = await get_current_user_from_token(token, db)
     if not user:
         logger.warning("❌ WebSocket authentication failed")
         await websocket.close(code=1008, reason="Authentication failed")
@@ -95,11 +95,11 @@ async def websocket_endpoint(
         'user_name': user.full_name
     })
     
-    # Broadcast user online status only when transitioning offline -> online cluster-wide
-    if became_online:
-        await broadcast_online_status(user_id, True, db)
-    
     try:
+        if became_online:
+            async with AsyncSessionLocal() as db:
+                await broadcast_online_status(user_id, True, db)
+
         while True:
             # Receive message from client
             data = await websocket.receive_json()
@@ -118,11 +118,13 @@ async def websocket_endpoint(
             
             elif message_type == 'chat_message':
                 # Handle chat message
-                await handle_chat_message(data, user, db, websocket)
+                async with AsyncSessionLocal() as db:
+                    await handle_chat_message(data, user, db, websocket)
             
             elif message_type == 'typing':
                 # Handle typing indicator
-                await handle_typing_indicator(data, user, db)
+                async with AsyncSessionLocal() as db:
+                    await handle_typing_indicator(data, user, db)
             
             else:
                 logger.warning(f"⚠️ Unknown message type: {message_type}")
@@ -133,14 +135,13 @@ async def websocket_endpoint(
     
     except WebSocketDisconnect:
         logger.info(f"🔌 User {user_id} disconnected")
-        became_offline = await manager.disconnect(user_id, conn_id)
-        if became_offline:
-            await broadcast_online_status(user_id, False, db)
     except Exception as e:
         logger.error(f"❌ WebSocket error for user {user_id}: {str(e)}", exc_info=True)
+    finally:
         became_offline = await manager.disconnect(user_id, conn_id)
         if became_offline:
-            await broadcast_online_status(user_id, False, db)
+            async with AsyncSessionLocal() as db:
+                await broadcast_online_status(user_id, False, db)
 
 
 async def handle_expired_users(user_ids: List[int]) -> None:
