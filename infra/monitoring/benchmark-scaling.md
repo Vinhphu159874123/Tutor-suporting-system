@@ -82,6 +82,29 @@ Với request 100m cho backend và 20m cho frontend, 6 backend và 4 frontend ch
 
 **Lưu ý vận hành** — Sau hơn 3 phút kể từ khi AWS thu hồi máy, đối tượng Node vẫn ở trạng thái `NotReady,SchedulingDisabled`. Đã đối chiếu `spec.providerID` với EC2 đã `terminated` và xóa thủ công bản ghi Node còn sót. ASG tự giảm số máy. Chưa xác minh cơ chế tự dọn bản ghi Node của RKE2.
 
+## Điều tra bổ sung về 4 và 6 pod
+
+Đo lại cùng ngày, tách riêng khỏi số liệu CV ở trên. Mỗi lượt làm nóng 12 client trong 12 giây rồi chạy 24 client trong 45 giây. Cùng ba API, tài khoản, Service và bản sao có pool như bài 1. Đã thêm bộ đo trên bản thử và tổng hợp theo request ở client. Không bật các bộ đo này trên ứng dụng chính.
+
+| Cấu hình | Pod | HTTP 200 | Giây | RPS | p95 ms | Lấy từ pool ms | Pre-ping ms | SQL ms | Số request/pod |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Gốc A | 4 | 993 | 46,82 | 21,21 | 2.099 | 300 | 493 | 299 | 234–256 |
+| Gốc A | 6 | 1.139 | 46,09 | 24,71 | 1.578 | 134 | 505 | 311 | 168–219 |
+| Gốc B | 6 | 1.155 | 46,17 | 25,02 | 1.490 | 118 | 507 | 312 | 181–203 |
+| Gốc B | 4 | 888 | 46,84 | 18,96 | 2.239 | 350 | 545 | 330 | 201–240 |
+| AUTOCOMMIT tại engine | 4 | 1.321 | 46,05 | 28,69 | 1.508 | 223 | 295 | 298 | 308–359 |
+| AUTOCOMMIT tại engine | 6 | 1.510 | 45,95 | 32,86 | 1.222 | 104 | 300 | 308 | 235–267 |
+
+Ba cột thời gian thành phần là trung bình trên mỗi request. Đo `_do_get` của SQLAlchemy (gồm cả tạo kết nối mới nếu có), `do_ping` để kiểm tra kết nối trước khi cấp lại và các cặp event `before_cursor_execute` / `after_cursor_execute` cho tổng thời gian chạy SQL nhìn từ app. SQL gồm cả thời gian mạng và driver. Không cộng các trung bình này để suy ra p95.
+
+**Vì sao thêm pod có lợi ít dần?** Với 24 client cố định, bình quân có khoảng 6 request đồng thời/pod ở 4 pod và 4 request/pod ở 6 pod. Mỗi pod có 4 kết nối thường trực và 1 dự phòng. Việc thêm pod làm giảm tranh chấp kết nối trong từng tiến trình. Nhưng mỗi request vẫn phải kiểm tra kết nối và gọi database ở Singapore. Hai phần này cộng lại mất khoảng 0,8 giây/request ngay cả ở 6 pod. Lúc này thêm pod khó giảm phần thời gian đó. Số request đồng thời không tương đương số phiên DB đang chạy SQL.
+
+**Kiểm tra trên hai worker** — Từ mỗi máy chọn một pod thử, chạy một tiến trình Python riêng với một kết nối tái sử dụng. Sau lần đầu, ở cấu hình gốc, lấy kết nối mất khoảng 471–474 ms và chạy `SELECT 1` mất khoảng 189–190 ms. Đổi từ `execution_options={"isolation_level": "AUTOCOMMIT"}` sang `isolation_level="AUTOCOMMIT"` ngay khi tạo engine, vẫn giữ `pool_pre_ping=True`, đưa thời gian lấy kết nối xuống khoảng 283–289 ms. Trong phiên bản driver trên pod, hàm `_async_ping` của dialect asyncpg có nhánh mở rồi rollback transaction khi kết nối chưa ở chế độ autocommit. Việc đặt chế độ sớm hơn có thể tránh các lượt trao đổi này. Phép đo nhỏ trên hai worker diễn ra trong lượt Gốc A 6 pod, mỗi worker dùng thêm tối đa một kết nối ngắn hạn.
+
+**Giới hạn kết luận** — Gộp hai lượt gốc mới theo thời gian thực cho 20,08 RPS ở 4 pod và 24,86 RPS ở 6 pod (+23,8%). Cả sáu pod đều nhận request. Không tái hiện được lượt 13,15 RPS trong bài 1. Đợt đầu thiếu số đo chi tiết từng request, vì vậy không thể truy nguyên chính xác lần tụt tốc ấy. Chưa có bằng chứng Supavisor cạn kết nối, CPU bão hòa hay riêng một worker bị chậm. Thời gian đo ngắn hơn bài 1 và có thêm bộ đo nên không gộp hai đợt với nhau.
+
+**Thử nghiệm thay đổi cấu hình** — Đặt AUTOCOMMIT tại engine giúp pre-ping giảm từ khoảng 493–545 ms xuống 295–300 ms trong các lượt API này. 4 pod đạt 28,69 RPS, cao hơn cả hai lượt gốc 6 pod trong đợt điều tra. Tăng từ 4 lên 6 pod với cùng cấu hình mới đạt 32,86 RPS (+14,5%). Cả 7.006 request đo chính trong bảng đều trả HTTP 200. Mỗi mức pod chỉ chạy một lượt với cấu hình mới. Chỉ thử trên bản sao, chưa áp dụng vào backend chính. Nên kiểm tra thêm các luồng ghi, rollback, mất kết nối và chạy lặp xen kẽ hai cấu hình trước khi triển khai.
+
 ## Chọn số liệu cho CV DevOps
 
 Ưu tiên bài 3 nếu muốn nhấn mạnh hạ tầng AWS và bài 2 nếu muốn nói về điều chỉnh HPA. Bài 1 cho thấy tại sao nên đo trước khi tăng số replica. Nếu CV chỉ có hai dòng, chọn hai dòng đầu.
